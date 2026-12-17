@@ -47,7 +47,14 @@ export function h(tag, attrs = {}, ...children) {
     else el.setAttribute(k, v === true ? '' : String(v));
   }
   append(el, children);
+  if (tag === 'table') labelCells(el);
   return el;
+}
+
+/** Copies column titles to the cells: small screens hide the header and show each row as a card (app.css). */
+function labelCells(table) {
+  const titles = [...table.querySelectorAll('thead th')].map((th) => th.textContent);
+  table.querySelectorAll('tbody tr').forEach((tr) => titles.forEach((t, i) => { if (t && tr.cells[i]) tr.cells[i].dataset.label = t; }));
 }
 
 function append(el, children) {
@@ -214,5 +221,6 @@ export async function initPage() {
   document.body.prepend(h('header', { class: 'topbar' },
     h('div', { class: 'brand' }, 'VPS Backup Manager', h('span', { text: st.vpsName })),
     nav, h('div', { class: 'user' }, h('span', { text: st.username }), logout)));
+  nav.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   return state;
 }

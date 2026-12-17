@@ -68,7 +68,7 @@ Tudo roda na VPS. O PC do administrador só é usado uma vez, para autorizar o G
    9. Upload com retries (backoff exponencial + jitter, limite configurável) e verificação de tamanho + MD5 no Drive.
    10. Registrar tamanhos, checksum, destino, tentativas, avisos/erros.
    11. Apagar temporários (ou mover para cópia local por X dias).
-5. Retenção por banco (dias / quantidade / GFS) — nunca apaga o backup mais recente; só apaga arquivos com nome e caminho no padrão do app.
+5. Retenção por banco (dias / quantidade / GFS; padrão: 15 dias, Drive e cópia local) — roda após cada execução e de hora em hora, para todos os bancos; nunca apaga do Drive o backup mais recente; só apaga arquivos com nome e caminho no padrão do app.
 6. Limpeza de cópias locais vencidas, resumo da execução, webhook.
 
 Reinício no meio de um backup: na subida, execuções `running` são marcadas como **erro (interrompido)** e diretórios `run_*` são removidos com validação.

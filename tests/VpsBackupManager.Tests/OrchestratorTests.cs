@@ -156,6 +156,98 @@ public sealed class OrchestratorTests : IDisposable
         Assert.Single(files);
     }
 
+    /// <summary>Registers a finished backup of the given age, with its file on the "Drive" and optionally on the VPS.</summary>
+    private async Task<string> AddOldBackup(string database, int daysAgo, bool local = false)
+    {
+        var at = Clock.UtcNow().AddDays(-daysAgo);
+        var rel = $"VPS-Producao/{at:yyyy/MM/dd}/fake/Principal/{database}_{at:yyyy-MM-dd}_03-00-00.sql.gz";
+        string Write(string root)
+        {
+            var file = Path.Combine(root, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "x");
+            File.WriteAllText(file + ".sha256", "x");
+            return file;
+        }
+        Write(_remoteRoot);
+        var id = $"{database}-{daysAgo}";
+        await _db.ExecuteAsync("INSERT OR IGNORE INTO runs(id, trigger, target_type, status, started_at) VALUES ('old','manual','all','success',1)");
+        await _db.ExecuteAsync(
+            """
+            INSERT INTO backups(id, run_id, connection_id, connection_name, db_type, database_name, status, finished_at, final_size, remote_path, local_path, created_at)
+            VALUES (@id, 'old', 99, 'Principal', 'fake', @database, 'success', @ms, 10, @remote, @localPath, @ms)
+            """,
+            new { id, database, ms = at.ToUnixTimeMilliseconds(), remote = _remoteRoot + "/" + rel, localPath = local ? Write(_options.LocalCopiesDir) : null });
+        return id;
+    }
+
+    private async Task<List<string>> RemainingOnDrive() =>
+        (await _db.QueryAsync<string>("SELECT id FROM backups WHERE remote_deleted_at IS NULL ORDER BY id")).ToList();
+
+    [Fact]
+    public async Task Sweep_deletes_backups_older_than_15_days_of_every_database_but_keeps_the_newest()
+    {
+        await SaveSettings(s => s);
+        foreach (var days in new[] { 1, 14, 16, 40 }) await AddOldBackup("app", days);
+        foreach (var days in new[] { 20, 60 }) await AddOldBackup("parado", days); // no longer backed up: no run ever touches it
+        var orchestrator = Create(new LocalFolderStorage(_remoteRoot));
+
+        var before = await orchestrator.GetOldBackupsAsync(await _settings.GetAsync());
+        Assert.Equal((15, 4, 3, 30L), (before.Days, before.Count, before.ToDelete, before.ToDeleteBytes));
+
+        await orchestrator.ApplyRetentionAsync(null, await _settings.GetAsync());
+
+        Assert.Equal(["app-1", "app-14", "parado-20"], await RemainingOnDrive());
+        Assert.Equal(6, Directory.EnumerateFiles(_remoteRoot, "*", SearchOption.AllDirectories).Count()); // 3 backups + 3 .sha256
+        var after = await orchestrator.GetOldBackupsAsync(await _settings.GetAsync());
+        Assert.Equal((1, 0), (after.Count, after.ToDelete));
+    }
+
+    [Fact]
+    public async Task Local_copies_never_outlive_the_days_retention()
+    {
+        await SaveSettings(s => s with { KeepLocalCopy = true, KeepLocalDays = 90 });
+        await AddOldBackup("app", 14, local: true);
+        await AddOldBackup("app", 16, local: true);
+
+        await Create(new LocalFolderStorage(_remoteRoot)).CleanupLocalCopiesAsync(null, await _settings.GetAsync());
+
+        Assert.Equal("app-14", Assert.Single(await _db.QueryAsync<string>("SELECT id FROM backups WHERE local_deleted_at IS NULL")));
+        Assert.Equal(2, Directory.EnumerateFiles(_options.LocalCopiesDir, "*", SearchOption.AllDirectories).Count());
+    }
+
+    [Fact]
+    public async Task Sweep_stops_at_credential_errors_and_when_retention_is_changed_meanwhile()
+    {
+        await SaveSettings(s => s);
+        foreach (var days in new[] { 1, 20, 30, 40 }) await AddOldBackup("app", days);
+        var settings = await _settings.GetAsync();
+
+        var denied = new HookedDeleteStorage(new LocalFolderStorage(_remoteRoot), () => throw new StorageException("Token expirado", false));
+        await Create(denied).ApplyRetentionAsync(null, settings);
+        Assert.Equal(1, denied.DeleteCalls);
+        Assert.Equal(4, (await RemainingOnDrive()).Count);
+        Assert.Contains("Token expirado", Assert.Single(await _db.QueryAsync<string>("SELECT message FROM events WHERE level='warning'")));
+
+        // The user raises the limit while the oldest file is being deleted: the remaining ones are spared.
+        var edited = new HookedDeleteStorage(new LocalFolderStorage(_remoteRoot), () => SaveSettings(s => s with { RetentionDays = 60 }));
+        await Create(edited).ApplyRetentionAsync(null, settings);
+        Assert.Equal(["app-1", "app-20", "app-30"], await RemainingOnDrive());
+    }
+
+    [Theory]
+    [InlineData("days", 30, 15)]
+    [InlineData("days", 7, 7)]
+    [InlineData("gfs", 30, 30)]
+    public async Task Migration_caps_existing_days_retention_at_15(string mode, int before, int expected)
+    {
+        await SaveSettings(s => s with { RetentionMode = mode, RetentionDays = before, KeepLocalCopy = true });
+        await _db.ExecuteAsync("DELETE FROM schema_migrations WHERE version='0002'");
+        _db.Migrate();
+        var s = await _settings.GetAsync();
+        Assert.Equal((mode, expected, true), (s.RetentionMode, s.RetentionDays, s.KeepLocalCopy));
+    }
+
     [Fact]
     public async Task Selected_databases_only_and_missing_selected_reported()
     {

@@ -102,6 +102,13 @@ public sealed class SchedulerService(
         await scope.ServiceProvider.GetRequiredService<SessionService>().PurgeExpiredAsync();
         await scope.ServiceProvider.GetRequiredService<EventLog>().PruneAsync();
         var settings = await scope.ServiceProvider.GetRequiredService<SettingsService>().GetAsync();
-        if (orchestrator.CurrentRunId is null) await orchestrator.CleanupLocalCopiesAsync(null, settings);
+        if (orchestrator.CurrentRunId is not null) return; // the run itself cleans up when it finishes
+        await orchestrator.CleanupLocalCopiesAsync(null, settings);
+        // Off the loop: the first sweep may delete hundreds of files and must not delay the schedules.
+        _ = Task.Run(async () =>
+        {
+            try { await orchestrator.ApplyRetentionAsync(null, settings); }
+            catch (Exception ex) { logger.LogError(ex, "Falha na limpeza de backups antigos"); }
+        }, CancellationToken.None);
     }
 }

@@ -18,7 +18,7 @@ após reboot e é administrado por um painel web protegido.
 - Estrutura `Backups/<VPS>/AAAA/MM/DD/<tipo>/<conexão>/<banco>_AAAA-MM-DD_HH-mm-ss.sql.gz`
 - Agendas por dias da semana + vários horários ou por intervalo, timezone configurável, recuperação de execuções perdidas
 - Backup manual (tudo / uma conexão / um banco) com lock contra execuções simultâneas
-- Retenção por dias, por quantidade ou GFS (diário/semanal/mensal) com proteções fortes de exclusão
+- Retenção automática por dias (padrão: 15, no Drive e na VPS), por quantidade ou GFS (diário/semanal/mensal) com proteções fortes de exclusão
 - Dashboard com **último backup bem-sucedido**, falhas consecutivas, disco, status do Drive
 - Histórico detalhado, eventos por execução, logs JSON com rotação e sem segredos
 - Webhook (HMAC) para sucesso/erro; arquitetura para e-mail/Telegram/Discord

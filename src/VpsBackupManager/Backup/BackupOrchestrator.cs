@@ -127,7 +127,6 @@ public sealed class BackupOrchestrator(
     {
         _currentRunId = runId;
         var runDir = Path.Combine(options.WorkDir, PathGuard.RunDirectoryName(runId));
-        var results = new List<PlannedItem>();
         var startedAt = Clock.UtcNow();
         try
         {
@@ -147,10 +146,9 @@ public sealed class BackupOrchestrator(
             {
                 if (_stopping.IsCancellationRequested) break;
                 await ProcessItemAsync(runId, item, settings, tz, storage, runDir);
-                results.Add(item);
             }
 
-            await ApplyRetentionAsync(runId, results.Where(r => r.Row.Status is BackupStatus.Success or BackupStatus.Warning), settings, tz, storage);
+            await ApplyRetentionAsync(runId, settings);
             await CleanupLocalCopiesAsync(runId, settings);
         }
         catch (Exception ex)
@@ -458,50 +456,86 @@ public sealed class BackupOrchestrator(
     }
 
     // ============================================================================== retention
-    private async Task ApplyRetentionAsync(string runId, IEnumerable<PlannedItem> successful, AppSettings settings,
-        TimeZoneInfo tz, IStorageProvider storage)
+    private readonly SemaphoreSlim _retentionGate = new(1, 1);
+
+    public sealed record OldBackups(int Days, int Count, int ToDelete, long ToDeleteBytes);
+
+    /// <summary>Stored backups older than RetentionDays, and how many the next sweep will delete from the destination.</summary>
+    public async Task<OldBackups> GetOldBackupsAsync(AppSettings settings)
     {
-        if (settings.RetentionMode == "none") return;
+        var limit = Clock.UtcNow().AddDays(-settings.RetentionDays).ToUnixTimeMilliseconds();
+        var count = await db.QueryOneAsync<int>(
+            """
+            SELECT COUNT(*) FROM backups WHERE status IN ('success','warning') AND finished_at < @limit
+              AND ((remote_path IS NOT NULL AND remote_deleted_at IS NULL) OR (local_path IS NOT NULL AND local_deleted_at IS NULL))
+            """, new { limit });
+        var expired = await SelectExpiredAsync(settings, storageFactory.Create(settings));
+        return new(settings.RetentionDays, count, expired.Count, expired.Sum(r => r.FinalSize ?? 0));
+    }
+
+    private async Task<IReadOnlyList<BackupRow>> SelectExpiredAsync(AppSettings settings, IStorageProvider storage)
+    {
+        if (settings.RetentionMode == "none") return [];
+        var tz = SettingsService.ResolveTimeZone(settings.Timezone);
         var prefix = storage.Describe() + "/";
-        var groups = successful.Select(i => (i.Row.ConnectionId, i.Row.DatabaseName)).Distinct();
-        foreach (var (connectionId, database) in groups)
+        var rows = await db.QueryAsync<BackupRow>(
+            """
+            SELECT * FROM backups WHERE status IN ('success','warning') AND finished_at IS NOT NULL
+              AND remote_path IS NOT NULL AND remote_deleted_at IS NULL ORDER BY finished_at
+            """);
+        return rows.GroupBy(r => (r.ConnectionId, r.DatabaseName)).SelectMany(g =>
         {
-            var rows = await db.QueryAsync<BackupRow>(
-                """
-                SELECT * FROM backups WHERE connection_id=@connectionId AND database_name=@database
-                  AND status IN ('success','warning') AND remote_path IS NOT NULL AND remote_deleted_at IS NULL
-                """, new { connectionId, database });
-            var items = rows.Where(r => r.FinishedAt is not null)
-                .Select(r => new RetentionItem(r.Id, Clock.FromMs(r.FinishedAt!.Value))).ToList();
-            var toDelete = RetentionPolicy.SelectForDeletion(items, settings, Clock.UtcNow(), tz);
-            foreach (var id in toDelete)
+            var items = g.Select(r => new RetentionItem(r.Id, Clock.FromMs(r.FinishedAt!.Value))).ToList();
+            var expired = RetentionPolicy.SelectForDeletion(items, settings, Clock.UtcNow(), tz).ToHashSet();
+            // Files sent to a previous remote/folder are out of reach of the current destination.
+            return g.Where(r => expired.Contains(r.Id) && r.RemotePath!.StartsWith(prefix, StringComparison.Ordinal));
+        }).ToList();
+    }
+
+    /// <summary>Deletes expired backups of every database from the destination. Failures are retried on the next sweep.</summary>
+    public async Task ApplyRetentionAsync(string? runId, AppSettings settings)
+    {
+        if (!await _retentionGate.WaitAsync(0)) return; // another sweep is already deleting these files
+        try
+        {
+            var storage = storageFactory.Create(settings);
+            var failed = 0;
+            string? firstError = null;
+            foreach (var r in await SelectExpiredAsync(settings, storage))
             {
-                var r = rows.First(x => x.Id == id);
+                if (_stopping.IsCancellationRequested) break;
+                // Retention/destination edited in the panel mid-sweep: stop, the next sweep uses the new values.
+                if (SettingsService.SensitiveChanges(settings, await settingsService.GetAsync()).Count > 0) break;
                 try
                 {
-                    if (!r.RemotePath!.StartsWith(prefix, StringComparison.Ordinal))
-                    {
-                        await events.Warn(runId, id, $"Retenção ignorada: {r.RemotePath} está fora do destino atual ({storage.Describe()}).");
-                        continue;
-                    }
-                    var rel = r.RemotePath[prefix.Length..];
+                    var rel = r.RemotePath![(storage.Describe().Length + 1)..];
                     PathGuard.EnsureDeletableRemoteBackup(rel);
                     await storage.DeleteAsync(rel, CancellationToken.None);
                     try { await storage.DeleteAsync(rel + ".sha256", CancellationToken.None); } catch { /* sidecar is optional */ }
-                    await db.ExecuteAsync("UPDATE backups SET remote_deleted_at=@now WHERE id=@id", new { now = Clock.NowMs(), id });
-                    await events.Info(runId, id, $"Retenção: removido {r.RemotePath}");
+                    await db.ExecuteAsync("UPDATE backups SET remote_deleted_at=@now WHERE id=@id", new { now = Clock.NowMs(), id = r.Id });
+                    await events.Info(runId, r.Id, $"Retenção: removido {r.RemotePath}");
                 }
                 catch (Exception ex)
                 {
-                    await events.Warn(runId, id, $"Retenção: falha ao remover {r.RemotePath}: {ex.Message}");
+                    failed++;
+                    firstError ??= $"{r.RemotePath}: {ex.Message}";
+                    if (ex is StorageException { Transient: false }) break; // credentials/config: the others would fail too
                 }
             }
+            if (failed > 0)
+                await events.Warn(runId, null, $"Retenção: falha ao remover {failed} backup(s) antigo(s); nova tentativa na próxima limpeza. {firstError}");
+        }
+        finally
+        {
+            _retentionGate.Release();
         }
     }
 
     public async Task CleanupLocalCopiesAsync(string? runId, AppSettings settings)
     {
-        var limit = settings.KeepLocalCopy ? Clock.NowMs() - (long)TimeSpan.FromDays(settings.KeepLocalDays).TotalMilliseconds : long.MaxValue;
+        // "Delete after N days" is the ceiling for the VPS too, even when the local setting is longer.
+        var days = settings.RetentionMode == "days" ? Math.Min(settings.KeepLocalDays, settings.RetentionDays) : settings.KeepLocalDays;
+        var limit = settings.KeepLocalCopy ? Clock.NowMs() - (long)TimeSpan.FromDays(days).TotalMilliseconds : long.MaxValue;
         var rows = await db.QueryAsync<BackupRow>(
             "SELECT * FROM backups WHERE local_path IS NOT NULL AND local_deleted_at IS NULL AND finished_at < @limit", new { limit });
         foreach (var r in rows)

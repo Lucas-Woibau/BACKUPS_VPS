@@ -155,6 +155,13 @@ public static class ApiEndpoints
                 new { status, connectionId, q = string.IsNullOrWhiteSpace(q) ? null : q, limit = Math.Clamp(limit ?? 50, 1, 500), offset = Math.Max(0, offset ?? 0) });
             return rows.Select(BackupDto);
         });
+        // ?days=N previews a "keep N days" retention before saving it.
+        api.MapGet("/backups/old", async (int? days, BackupOrchestrator o, SettingsService s) =>
+        {
+            var settings = await s.GetAsync();
+            if (days is { } d) settings = settings with { RetentionMode = "days", RetentionDays = Math.Clamp(d, 1, 3650) };
+            return await o.GetOldBackupsAsync(settings);
+        });
         api.MapGet("/backups/{id}", async (string id, Db db) =>
         {
             var row = await db.QueryOneAsync<BackupRow>("SELECT * FROM backups WHERE id=@id", new { id }) ?? throw new KeyNotFoundException();
