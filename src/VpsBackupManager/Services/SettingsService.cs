@@ -32,7 +32,7 @@ public sealed record AppSettings
 
     // Retention (remote)
     public string RetentionMode { get; init; } = "days";     // none | days | count | gfs
-    public int RetentionDays { get; init; } = 30;
+    public int RetentionDays { get; init; } = 15;
     public int RetentionCount { get; init; } = 30;
     public int GfsDaily { get; init; } = 7;
     public int GfsWeekly { get; init; } = 4;

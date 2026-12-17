@@ -84,6 +84,7 @@ public sealed class DashboardService(
                 warning = Count(BackupStatus.Warning),
                 error = Count(BackupStatus.Error),
             },
+            oldBackups = await orchestrator.GetOldBackupsAsync(settings),
             failing = failingSinceLastSuccess.Select(f => new { f.ConnectionName, f.DatabaseName, f.Failures }),
             disk,
             drive = new

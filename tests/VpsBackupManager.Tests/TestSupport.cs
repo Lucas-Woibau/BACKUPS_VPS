@@ -92,6 +92,24 @@ public sealed class FlakyStorage(IStorageProvider inner, int failures) : IStorag
     public Task<IReadOnlyList<RemoteFileInfo>> ListBackupsAsync(string relativeDirectory, CancellationToken ct) => inner.ListBackupsAsync(relativeDirectory, ct);
 }
 
+/// <summary>Runs a hook before each deletion (to fail it or to change state mid-sweep).</summary>
+public sealed class HookedDeleteStorage(IStorageProvider inner, Func<Task> beforeDelete) : IStorageProvider
+{
+    public int DeleteCalls;
+
+    public string Describe(string relativePath = "") => inner.Describe(relativePath);
+    public Task<TestResult> TestConnectionAsync(CancellationToken ct) => inner.TestConnectionAsync(ct);
+    public Task UploadAsync(string localPath, string relativePath, CancellationToken ct) => inner.UploadAsync(localPath, relativePath, ct);
+    public Task<RemoteFileInfo?> StatAsync(string relativePath, CancellationToken ct) => inner.StatAsync(relativePath, ct);
+    public async Task DeleteAsync(string relativePath, CancellationToken ct)
+    {
+        DeleteCalls++;
+        await beforeDelete();
+        await inner.DeleteAsync(relativePath, ct);
+    }
+    public Task<IReadOnlyList<RemoteFileInfo>> ListBackupsAsync(string relativeDirectory, CancellationToken ct) => inner.ListBackupsAsync(relativeDirectory, ct);
+}
+
 public sealed class FixedStorageFactory(IStorageProvider storage) : IStorageFactory
 {
     public IStorageProvider Create(Services.AppSettings settings) => storage;

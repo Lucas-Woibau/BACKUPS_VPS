@@ -26,8 +26,8 @@ if (await initPage()) {
     compressionLevel: num(s.compressionLevel, { min: 1, max: 19 }),
     encryptionEnabled: checkbox('Criptografar com age antes do envio', s.encryptionEnabled),
     ageRecipients: h('textarea', { placeholder: 'age1... (uma chave pública por linha)' }),
-    retentionMode: select(s.retentionMode, [['days', 'Manter por N dias'], ['count', 'Manter os últimos N de cada banco'], ['gfs', 'GFS (diários/semanais/mensais)'], ['none', 'Nunca apagar']]),
-    retentionDays: num(s.retentionDays, { min: 1 }),
+    retentionMode: select(s.retentionMode, [['days', 'Apagar com mais de N dias'], ['count', 'Manter os últimos N de cada banco'], ['gfs', 'GFS (diários/semanais/mensais)'], ['none', 'Nunca apagar']]),
+    retentionDays: num(s.retentionDays, { min: 1, max: 3650 }),
     retentionCount: num(s.retentionCount, { min: 1 }),
     gfsDaily: num(s.gfsDaily, { min: 0 }), gfsWeekly: num(s.gfsWeekly, { min: 0 }), gfsMonthly: num(s.gfsMonthly, { min: 0 }),
     keepLocalCopy: checkbox('Manter cópia local após o upload', s.keepLocalCopy),
@@ -58,8 +58,25 @@ if (await initPage()) {
   f.useVpsSubfolder.input.addEventListener('change', updatePreview);
   updatePreview();
 
-  const retentionBoxes = { days: field('Dias', f.retentionDays, undefined, 'Retenção — dias'), count: field('Quantidade por banco', f.retentionCount),
-    gfs: h('div', { class: 'form-grid' }, field('Diários', f.gfsDaily), field('Semanais', f.gfsWeekly), field('Mensais', f.gfsMonthly)) };
+  const oldBackups = h('div', { class: 'small', 'aria-live': 'polite' });
+  const showOldBackups = async () => {
+    const days = Number(f.retentionDays.value);
+    if (!days) { clear(oldBackups); return; }
+    try {
+      const r = await api('GET', `/api/backups/old?days=${days}`);
+      if (Number(f.retentionDays.value) !== days) return; // a newer value was typed meanwhile
+      clear(oldBackups, h('div', { class: `alert ${r.toDelete ? 'warning' : 'success'}` },
+        r.toDelete ? `${r.toDelete} backup(s) com mais de ${r.days} dias (${fmtBytes(r.toDeleteBytes)}) serão apagados do Drive em até 1 hora depois de salvar.`
+          : `Nenhum backup a apagar com o limite de ${r.days} dias.`));
+    } catch (err) { errorToast(err); }
+  };
+  f.retentionDays.addEventListener('change', showOldBackups);
+  showOldBackups();
+
+  const retentionBoxes = { days: h('div', {}, field('Apagar backups com mais de (dias)', f.retentionDays,
+    'Vale para o Google Drive e para a cópia local na VPS. A limpeza roda sozinha, de hora em hora.', 'Retenção — dias'), oldBackups),
+  count: field('Quantidade por banco', f.retentionCount),
+  gfs: h('div', { class: 'form-grid' }, field('Diários', f.gfsDaily), field('Semanais', f.gfsWeekly), field('Mensais', f.gfsMonthly)) };
   const syncRetention = () => Object.entries(retentionBoxes).forEach(([k, el]) => el.classList.toggle('hidden', f.retentionMode.value !== k));
   f.retentionMode.addEventListener('change', syncRetention);
   syncRetention();
@@ -207,12 +224,12 @@ if (await initPage()) {
         field('Chaves públicas age (destinatários)', f.ageRecipients,
           'Somente a chave PÚBLICA fica na VPS. Guarde a chave privada fora da VPS — sem ela o backup não pode ser restaurado. Ver docs/06-restore.md.')),
 
-      h('fieldset', {}, h('legend', { text: 'Retenção no destino' }),
+      h('fieldset', {}, h('legend', { text: 'Retenção (limpeza automática)' }),
         field('Política', f.retentionMode, 'O backup mais recente de cada banco nunca é apagado. Só arquivos criados por este sistema são removidos.'),
         retentionBoxes.days, retentionBoxes.count, retentionBoxes.gfs),
 
       h('fieldset', {}, h('legend', { text: 'Cópia local' }),
-        f.keepLocalCopy.el, field('Manter por (dias)', f.keepLocalDays, 'Desativado = arquivos locais apagados logo após o upload confirmado.')),
+        f.keepLocalCopy.el, field('Manter por (dias)', f.keepLocalDays, 'Desativado = arquivos locais apagados logo após o upload confirmado. Nunca passa do limite em dias da retenção.')),
 
       h('fieldset', {}, h('legend', { text: 'Webhook (alertas)' }),
         f.webhookEnabled.el, field('URL', f.webhookUrl), f.webhookOnSuccess.el, f.webhookOnFailure.el,

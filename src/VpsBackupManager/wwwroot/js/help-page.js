@@ -143,7 +143,7 @@ if (await initPage()) {
       if (items.length === 0) return null;
       return h('div', { class: 'help-section' }, h('h3', { text: sec.title }),
         items.map((k) => h('div', { class: 'help-item', id: 'campo-' + k.replace(/[^A-Za-z0-9]+/g, '-') },
-          h('strong', { text: k.replace('Retenção — dias', 'Dias (retenção)') }), ...helpContent(HELP[k]))));
+          h('strong', { text: k.replace('Retenção — dias', 'Apagar backups com mais de (dias)') }), ...helpContent(HELP[k]))));
     }));
   };
   search.addEventListener('input', renderFields);
@@ -154,7 +154,7 @@ if (await initPage()) {
 
     h('div', { class: 'card' },
       h('h2', { text: 'Como funciona' }),
-      h('p', { text: 'O sistema roda dentro da VPS, ao lado dos seus bancos. No horário agendado, ele pede ao banco um backup, compacta, confere o arquivo (checksum), envia ao seu Google Drive e apaga o temporário. Backups antigos são removidos do Drive conforme a política de retenção. Tudo funciona com o seu PC desligado.' }),
+      h('p', { text: 'O sistema roda dentro da VPS, ao lado dos seus bancos. No horário agendado, ele pede ao banco um backup, compacta, confere o arquivo (checksum), envia ao seu Google Drive e apaga o temporário. Backups com mais de 15 dias são apagados sozinhos do Drive e da VPS (o limite é ajustável em Configurações). Tudo funciona com o seu PC desligado.' }),
       h('pre', { class: 'code', text: 'Banco (myseeds_db) → .bak → compacta (.gz) → confere SHA-256 → Google Drive\n                                         Backups/VPS/MySeeds/2026/10/02/sqlserver/...bak.gz' })),
 
     h('div', { class: 'card' },

@@ -69,6 +69,10 @@ if (await initPage()) {
         stat('Bancos protegidos', String(d.protectedDatabases), `${d.connections} conexão(ões) ativa(s)`),
         stat('Backups nas últimas 24h', String(d.last24h.total),
           `${d.last24h.success} sucesso · ${d.last24h.warning} aviso · ${d.last24h.error} erro`),
+        stat(`Backups com mais de ${d.oldBackups.days} dias`, String(d.oldBackups.count),
+          [d.oldBackups.toDelete ? `${d.oldBackups.toDelete} (${fmtBytes(d.oldBackups.toDeleteBytes)}) serão apagados na próxima limpeza`
+            : d.oldBackups.count ? 'Mantidos pela política de retenção' : 'Nada a apagar',
+          ' · ', h('a', { href: '/settings.html', text: 'Alterar limite' })]),
         stat('Disco da VPS', disk.freeBytes !== undefined ? `${fmtBytes(disk.freeBytes)} livres` : '—',
           disk.totalBytes ? `${disk.usedPercent.toFixed(0)}% usado de ${fmtBytes(disk.totalBytes)}` : disk.error),
         stat('Google Drive',

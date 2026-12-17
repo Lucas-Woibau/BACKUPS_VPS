@@ -186,19 +186,19 @@ export const HELP = {
   'Política': {
     text: 'Quando apagar backups antigos do Google Drive.',
     list: [
-      'Manter por N dias: apaga o que tiver mais de N dias.',
+      'Apagar com mais de N dias: limpa o Drive e a cópia local da VPS (padrão: 15 dias).',
       'Manter os últimos N: guarda só os N mais recentes de cada banco.',
       'GFS: guarda X diários, Y semanais e Z mensais (melhor custo-benefício).',
       'Nunca apagar: o Drive vai encher com o tempo.',
-      'O backup mais recente de cada banco nunca é apagado.',
+      'O backup mais recente de cada banco nunca é apagado do Drive.',
     ],
   },
-  'Retenção — dias': { text: 'Quantos dias manter os backups no Drive.', example: '30' },
+  'Retenção — dias': { text: 'Backups com mais dias que isso são apagados sozinhos do Drive e da cópia local na VPS, para dar lugar aos novos. A limpeza roda de hora em hora.', example: '15', warn: 'Diminuir este valor apaga backups antigos em até 1 hora depois de salvar.' },
   'Quantidade por banco': { text: 'Quantos backups manter de cada banco.', example: '30' },
   'Diários': { text: 'GFS: quantos dias recentes manter (1 backup por dia).', example: '7' },
   'Semanais': { text: 'GFS: quantas semanas manter (1 backup por semana).', example: '4' },
   'Mensais': { text: 'GFS: quantos meses manter (1 backup por mês).', example: '12' },
-  'Manter por (dias)': { text: 'Por quantos dias guardar uma cópia local na VPS além do Drive (só se "Manter cópia local" estiver marcado).', example: '3' },
+  'Manter por (dias)': { text: 'Por quantos dias guardar uma cópia local na VPS além do Drive (só se "Manter cópia local" estiver marcado). Nunca passa do limite em dias da retenção.', example: '3' },
   'URL': {
     text: 'Endereço que recebe um aviso (POST JSON) quando um backup termina ou falha.',
     list: ['Pode ser n8n, Make, Zapier, Discord (webhook de canal), Slack etc.', 'Use "Salvar e enviar teste" para conferir.'],

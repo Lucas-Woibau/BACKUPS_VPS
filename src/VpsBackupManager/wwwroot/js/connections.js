@@ -85,14 +85,14 @@ if (await initPage()) {
         h('p', { class: 'muted', text: `Host do Docker: ${r.hostGateway}. ${r.docker}` }),
         h('p', { class: 'small muted', text: 'Senhas nunca são descobertas: informe o usuário de backup.' }),
         r.services.length === 0 ? h('div', { class: 'empty', text: 'Nenhum serviço encontrado.' }) :
-          h('table', {}, h('thead', {}, h('tr', {}, ['Origem', 'Tipo', 'Nome', 'Host:porta', 'Detalhes', ''].map((t) => h('th', { text: t })))),
+          h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Origem', 'Tipo', 'Nome', 'Host:porta', 'Detalhes', ''].map((t) => h('th', { text: t })))),
             h('tbody', {}, r.services.map((s) => h('tr', {},
               h('td', { text: s.source }), h('td', { text: TYPE_LABEL[s.type] || s.type }), h('td', { text: s.name }),
               h('td', { class: 'mono', text: `${s.suggestedHost}:${s.suggestedPort}` }), h('td', { class: 'small', text: s.detail }),
               h('td', {}, h('button', {
                 class: 'small', type: 'button', text: 'Usar',
                 onclick: () => { d.close(); openForm(null, { name: s.name, dbType: s.type, host: s.suggestedHost, port: s.suggestedPort }); },
-              })))))));
+              }))))))));
     } catch (err) { clear(d.body, h('div', { class: 'alert error', text: err.message })); }
   }
 
